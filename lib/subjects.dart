@@ -461,10 +461,15 @@ class _Grades extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = CampusPalette.of(context),
+        ranking = report.classRank,
         rows = report.entries
             .where((e) => matches('${e.name} ${e.review}'))
             .toList();
-    if (report.entries.isEmpty && report.score == '—') {
+    if (report.entries.isEmpty &&
+        report.score == '—' &&
+        report.currentScoreRate == null &&
+        report.currentMaximumScore == null &&
+        ranking == null) {
       return const StatusPanel(
         title: '暂无成绩',
         subtitle: '该科目尚未提供成绩。',
@@ -493,6 +498,61 @@ class _Grades extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+              Tooltip(
+                message: '采用希悦的已发布成绩得分率；未提供时使用对应的已得分 ÷ 应得分 × 100%',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '当前得分率',
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      report.currentScoreRateText,
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (report.currentMaximumScore != null)
+                      Text(
+                        '当前可得满分 ${numberText(report.currentMaximumScore)}',
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                    if (report.currentScoreRate == null)
+                      Text(
+                        '暂无可用的已发布成绩得分率',
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                  ],
+                ),
+              ),
+              Tooltip(
+                message: '课程班评价内的官方名次。只有百分位时，无法可靠还原唯一名次。',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '课程班排名',
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      ranking?.label ?? '暂未提供',
+                      style: const TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (ranking != null)
+                      Text(
+                        ranking.detail,
+                        style: TextStyle(color: p.muted, fontSize: 12),
+                      ),
+                  ],
+                ),
               ),
               SmallTag(report.status == 'published' ? '已发布' : '未发布'),
               if (report.level.isNotEmpty) Text('等级 ${report.level}'),

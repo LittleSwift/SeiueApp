@@ -87,6 +87,11 @@ Object demoSubjectSection(SubjectTab tab) => switch (tab) {
     score: '92',
     fullScore: '100',
     status: 'published',
+    gainedScore: '18',
+    shouldGainedScore: '20',
+    gainedScoreRate: '0.9',
+    gainedRank: '3',
+    gainedRankBase: '28',
     entries: [
       GradeEntry(
         id: 'demo-grade',

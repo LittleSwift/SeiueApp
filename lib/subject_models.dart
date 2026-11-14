@@ -71,6 +71,20 @@ class GradeEntry {
   final bool isGroup;
 }
 
+class ClassGradeRank {
+  const ClassGradeRank(
+    this.position,
+    this.total, {
+    required this.publishedOnly,
+  });
+  final int position;
+  final int? total;
+  final bool publishedOnly;
+  String get label => '第 $position 名';
+  String get detail =>
+      '${publishedOnly ? '已发布成绩' : '总成绩'}${total == null ? '' : ' · $total 人参与排名'}';
+}
+
 class GradeReport {
   const GradeReport({
     required this.score,
@@ -79,9 +93,81 @@ class GradeReport {
     required this.entries,
     this.level = '',
     this.review = '',
+    this.gainedScore = '',
+    this.shouldGainedScore = '',
+    this.gainedScoreRate = '',
+    this.gainedRank = '',
+    this.gainedRankBase = '',
+    this.rank = '',
+    this.rankBase = '',
+    this.rankHidden = false,
   });
   final String score, fullScore, status, level, review;
   final List<GradeEntry> entries;
+  // Keep summary values unrounded and separate from the displayed total.
+  // real_score may include a teacher override or unpublished items; it cannot
+  // be divided by the maximum for published items.
+  final String gainedScore, shouldGainedScore, gainedScoreRate;
+  final String gainedRank, gainedRankBase, rank, rankBase;
+  final bool rankHidden;
+
+  /// rank/gained_rank are within this assessment (one course class).
+  /// course_rank is across classes sharing a course, and must not be mixed in.
+  ClassGradeRank? get classRank {
+    if (rankHidden) return null;
+    ClassGradeRank? parse(
+      String positionText,
+      String baseText,
+      bool publishedOnly,
+    ) {
+      final position = int.tryParse(positionText.trim());
+      final total = int.tryParse(baseText.trim());
+      if (position == null || position <= 0) return null;
+      if (baseText.trim().isNotEmpty && (total == null || total < position)) {
+        return null;
+      }
+      return ClassGradeRank(position, total, publishedOnly: publishedOnly);
+    }
+
+    return parse(gainedRank, gainedRankBase, true) ??
+        parse(rank, rankBase, false);
+  }
+
+  static double? _number(String text) {
+    final value = double.tryParse(text.trim());
+    return value != null && value.isFinite ? value : null;
+  }
+
+  /// Server-calculated maximum for published items. Do not reconstruct this
+  /// from item full_score: avg, weighted_avg, top_n, and addition differ.
+  double? get currentMaximumScore {
+    final maximum = _number(shouldGainedScore);
+    return maximum != null && maximum > 0 ? maximum : null;
+  }
+
+  /// The official schema defines gained_score_rate as a ratio, not percent:
+  /// https://open.seiue.com/docs/v3/
+  /// Fall back only to the matching published-score summary, never to a total
+  /// or to a guessed hierarchy formula. Missing/invalid data stays unavailable.
+  double? get currentScoreRate {
+    double? ratio;
+    if (gainedScoreRate.trim().isNotEmpty) {
+      ratio = _number(gainedScoreRate);
+    } else {
+      final earned = _number(gainedScore), maximum = currentMaximumScore;
+      if (earned == null || maximum == null) return null;
+      ratio = earned / maximum;
+    }
+    // Reject inconsistent data instead of hiding a wrong result with a cap.
+    if (ratio == null || !ratio.isFinite || ratio < 0 || ratio > 1) return null;
+    return ratio * 100;
+  }
+
+  String get currentScoreRateText {
+    final rate = currentScoreRate;
+    return rate == null ? '—' : '${rate.toStringAsFixed(2)}%';
+  }
+
   factory GradeReport.fromJson(Json assessment, List<Json> scores) {
     final grade = jsonMap(assessment['grade']);
     final byItem = {for (final score in scores) field(score['item_id']): score};
@@ -122,6 +208,14 @@ class GradeReport {
       status: field(grade['status'], field(assessment['status'])),
       level: field(grade['level']),
       review: field(grade['review']),
+      gainedScore: field(grade['gained_score']),
+      shouldGainedScore: field(grade['should_gained_score']),
+      gainedScoreRate: field(grade['gained_score_rate']),
+      gainedRank: field(grade['gained_rank']),
+      gainedRankBase: field(grade['gained_rank_base']),
+      rank: field(grade['rank']),
+      rankBase: field(grade['rank_base']),
+      rankHidden: grade['hidden'] == true || grade['hidden'] == 1,
       entries: ordered.map((entry) {
         final item = entry.item;
         final score = byItem[field(item['id'])] ?? <String, dynamic>{};
