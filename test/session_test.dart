@@ -103,6 +103,9 @@ Reply renewed({List<Cookie> cookies = const []}) => Reply({
 }, cookies: cookies);
 
 class SessionMac extends MacServices {
+  Future<void> Function()? wake;
+  @override
+  void onSystemWake(Future<void> Function()? callback) => wake = callback;
   CampusSession? restored;
   final savedSessions = <CampusSession>[];
   final operations = <String>[];
@@ -321,6 +324,114 @@ void main() {
       api.close();
     },
   );
+  for (final scenario in [
+    'bad-request',
+    'forbidden',
+    'malformed',
+    'gateway-redirect',
+  ]) {
+    test(
+      'ambiguous renewal $scenario preserves the session and can recover',
+      () async {
+        var attempts = 0;
+        final api = SeiueApi(
+          client: Client((request) async {
+            if (++attempts > 1) return renewed();
+            if (scenario == 'gateway-redirect') {
+              return Reply({}, statusCode: 302)
+                ..headers.set('location', '/maintenance');
+            }
+            return Reply(
+              {},
+              statusCode: switch (scenario) {
+                'bad-request' => 400,
+                'forbidden' => 403,
+                _ => 200,
+              },
+            );
+          }),
+          now: () => now,
+        )..session = saved(minutes: -1);
+        await expectLater(
+          api.ensureSession(),
+          throwsA(
+            isA<CampusException>().having((e) => e.expired, 'expired', false),
+          ),
+        );
+        expect(api.session!.token, 'old');
+        expect(api.canRenew, isTrue);
+        await api.ensureSession();
+        expect(api.session!.token, 'new');
+        api.close();
+      },
+    );
+  }
+  test(
+    'explicit rejection in a successful HTTP response requires login',
+    () async {
+      final api = SeiueApi(
+        client: Client((request) async => Reply({'error': 'login_required'})),
+        now: () => now,
+      )..session = saved();
+      await expectLater(
+        api.ensureSession(),
+        throwsA(
+          isA<CampusException>().having((e) => e.expired, 'expired', true),
+        ),
+      );
+      api.close();
+    },
+  );
+  test('Passport redirect to its login page requires a new login', () async {
+    final api = SeiueApi(
+      client: Client(
+        (request) async =>
+            Reply({}, statusCode: 302)
+              ..headers.set('location', '/login?school_id=3'),
+      ),
+      now: () => now,
+    )..session = saved();
+    await expectLater(
+      api.ensureSession(),
+      throwsA(isA<CampusException>().having((e) => e.expired, 'expired', true)),
+    );
+    api.close();
+  });
+  test('Mac waking after twelve hours renews without deleting the remembered session', () async {
+    final directory = await Directory.systemTemp.createTemp('seiue-wake-test');
+    final mac = SessionMac()
+      ..restored = saved(minutes: 60)
+      ..supportPath = directory.path;
+    var instant = now, renewals = 0;
+    final api = SeiueApi(
+      client: Client((request) async {
+        if (request.uri.host == 'passport.seiue.com') {
+          renewals++;
+          if (renewals == 1) return Reply({}, statusCode: 403);
+          return renewed();
+        }
+        return request.uri.path.endsWith('/semesters/current')
+            ? Reply({'id': 1})
+            : Reply([]);
+      }),
+      now: () => instant,
+    );
+    final c = CampusController(api: api, mac: mac);
+    await c.initialize();
+    instant = now.add(const Duration(hours: 12));
+    await mac.wake!();
+    expect(c.expired, isFalse);
+    expect(c.session!.token, 'old');
+    expect(mac.operations, isEmpty);
+    await mac.wake!();
+    expect(c.expired, isFalse);
+    expect(c.session!.token, 'new');
+    expect(mac.operations, ['save']);
+    expect(renewals, 2);
+    c.dispose();
+    expect(mac.wake, isNull);
+    await directory.delete(recursive: true);
+  });
   test(
     'logout during renewal cannot restore credentials or emit a new session',
     () async {

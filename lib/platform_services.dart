@@ -8,6 +8,18 @@ import 'windows_notifications.dart';
 
 class MacServices {
   static const channel = MethodChannel('com.littleswift.seiue/native');
+  static const _lifecycle = MethodChannel('com.littleswift.seiue/lifecycle');
+  void onSystemWake(Future<void> Function()? callback) {
+    if (isWindows) return;
+    _lifecycle.setMethodCallHandler(
+      callback == null
+          ? null
+          : (call) async {
+              if (call.method == 'systemWake') await callback();
+            },
+    );
+  }
+
   // Keep the existing type name for callers; native capabilities vary by OS.
   bool get isWindows => Platform.isWindows;
   bool get supportsWebLogin => !isWindows;

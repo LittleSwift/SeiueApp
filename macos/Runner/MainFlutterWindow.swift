@@ -26,6 +26,8 @@ class MainFlutterWindow: NSWindow {
 final class NativeServices: NSObject, WKNavigationDelegate, NSWindowDelegate {
   private let service = "com.littleswift.seiue.session"
   private var channel: FlutterMethodChannel
+  private let lifecycleChannel: FlutterMethodChannel
+  private var wakeObserver: NSObjectProtocol?
   private var loginWindow: NSWindow?
   private var loginResult: FlutterResult?
   private var authorizing = false
@@ -35,9 +37,20 @@ final class NativeServices: NSObject, WKNavigationDelegate, NSWindowDelegate {
 
   init(controller: FlutterViewController) {
     channel = FlutterMethodChannel(name: "com.littleswift.seiue/native", binaryMessenger: controller.engine.binaryMessenger)
+    lifecycleChannel = FlutterMethodChannel(name: "com.littleswift.seiue/lifecycle", binaryMessenger: controller.engine.binaryMessenger)
     super.init()
     notifications.onOpen = { [weak self] info in self?.channel.invokeMethod("notificationOpened", arguments: info) }
     channel.setMethodCallHandler { [weak self] call, result in self?.handle(call, result: result) }
+    wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      self?.lifecycleChannel.invokeMethod("systemWake", arguments: nil)
+    }
+  }
+  deinit {
+    if let wakeObserver = wakeObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+    }
   }
   private var keyQuery: [String: Any] {
     [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,

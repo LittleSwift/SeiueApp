@@ -109,6 +109,7 @@ class CampusController extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> initialize() async {
     WidgetsBinding.instance.addObserver(this);
+    mac.onSystemWake(_resumeSession);
     try {
       final restored = await mac.restoreSession();
       if (restored != null) {
@@ -171,6 +172,7 @@ class CampusController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _resumeSession() async {
+    if (_disposed || !signedIn || demo || expired) return;
     final auth = _authGeneration;
     try {
       await api.ensureSession();
@@ -963,6 +965,7 @@ class CampusController extends ChangeNotifier with WidgetsBindingObserver {
     images.dispose();
     notifications.deactivate();
     mac.onNotificationOpened(null);
+    mac.onSystemWake(null);
     WidgetsBinding.instance.removeObserver(this);
     api.onSessionChanged = null;
     api.close();

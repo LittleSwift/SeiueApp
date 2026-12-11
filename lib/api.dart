@@ -21,7 +21,7 @@ class SeiueApi {
       _now = now ?? DateTime.now {
     _client.connectionTimeout = const Duration(seconds: 20);
     _client.userAgent =
-        'SeiueDesktop/0.4.2 (${Platform.operatingSystem}; Flutter)';
+        'SeiueDesktop/0.4.3 (${Platform.operatingSystem}; Flutter)';
   }
   final HttpClient _client;
   final DateTime Function() _now;
@@ -49,6 +49,13 @@ class SeiueApi {
       (request.startsWith(path) &&
           (path.endsWith('/') ||
               request.substring(path.length).startsWith('/')));
+  static bool _sessionRejected(dynamic body) =>
+      body is Map &&
+      const {
+        'invalid_session',
+        'session_expired',
+        'login_required',
+      }.contains(body['error']);
   void _checkEpoch(int epoch) {
     if (_closed || epoch != _sessionEpoch) {
       throw const CampusException('登录状态已变更，请重试。');
@@ -106,7 +113,11 @@ class SeiueApi {
     if (raw is! Map ||
         raw['access_token'] is! String ||
         (raw['access_token'] as String).isEmpty) {
-      throw const CampusException('希悦登录会话已失效，请重新登录。', expired: true);
+      final rejected = _sessionRejected(raw);
+      throw CampusException(
+        rejected ? '希悦登录会话已失效，请重新登录。' : '希悦续期响应异常，请稍后刷新重试。',
+        expired: rejected,
+      );
     }
     final lifetime = int.tryParse('${raw['expires_in']}');
     if (lifetime == null || lifetime <= 0) {
@@ -226,7 +237,16 @@ class SeiueApi {
         final location = response.headers.value(HttpHeaders.locationHeader);
         if (location != null) {
           if (renewal) {
-            throw const CampusException('希悦登录会话已失效，请重新登录。', expired: true);
+            final target = uri.resolve(location);
+            final loginRequired =
+                target.scheme == 'https' &&
+                target.host == 'passport.seiue.com' &&
+                (target.path == '/login' || target.path.startsWith('/login/'));
+            throw CampusException(
+              loginRequired ? '希悦登录会话已失效，请重新登录。' : '希悦续期暂时遇到跳转，请稍后刷新重试。',
+              expired: loginRequired,
+              statusCode: response.statusCode,
+            );
           }
           final next = uri.resolve(location);
           if (next.scheme != 'https' ||
@@ -254,7 +274,15 @@ class SeiueApi {
       }
       _checkEpoch(epoch);
       if (renewal && [400, 401, 403].contains(response.statusCode)) {
-        throw const CampusException('希悦登录会话已失效，请重新登录。', expired: true);
+        final loginRequired =
+            response.statusCode == 401 || _sessionRejected(decoded);
+        throw CampusException(
+          loginRequired
+              ? '希悦登录会话已失效，请重新登录。'
+              : '希悦暂时无法续期（${response.statusCode}），请稍后刷新重试。',
+          expired: loginRequired,
+          statusCode: response.statusCode,
+        );
       }
       if (response.statusCode == 401) {
         if (business && requestSession != null && retryUnauthorized) {
